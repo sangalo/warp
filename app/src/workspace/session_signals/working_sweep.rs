@@ -20,7 +20,7 @@ const SWEEP_PERIOD: Duration = Duration::from_millis(2600);
 const SWEEP_FRAME_INTERVAL: Duration = Duration::from_millis(40);
 /// Length of the line as a fraction of the tab's width.
 const BAND_WIDTH_RATIO: f32 = 0.35;
-const LINE_THICKNESS: f32 = 1.5;
+const LINE_THICKNESS: f32 = 2.;
 
 /// Shared start time, so every working tab's line glides in step.
 static SWEEP_ANCHOR: LazyLock<Instant> = LazyLock::new(Instant::now);

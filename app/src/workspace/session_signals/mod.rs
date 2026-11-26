@@ -436,6 +436,28 @@ impl SessionSignalsModel {
         }
     }
 
+    /// Whether the agent in `terminal_view_id` is running a turn, blocked on the user, or stopped
+    /// less than `hold` ago.
+    pub fn is_in_operation(
+        &self,
+        terminal_view_id: EntityId,
+        hold: Duration,
+        app: &AppContext,
+    ) -> bool {
+        let Some(session) = CLIAgentSessionsModel::as_ref(app).session(terminal_view_id) else {
+            return false;
+        };
+        let Some(since) = self.status_since.get(&terminal_view_id) else {
+            return false;
+        };
+        in_operation(
+            &session.status,
+            self.turn_started.contains(&terminal_view_id),
+            since.elapsed(),
+            hold,
+        )
+    }
+
     /// Gathers what [`compute_tab_signals`] needs about the agent sessions in `pane_group`.
     pub fn tab_facts(
         &self,
@@ -486,6 +508,23 @@ impl SessionSignalsModel {
     /// Signals for each tab, in the same order as `tabs`.
     pub fn tab_signals(&self, tabs: &[TabSessionFacts]) -> Vec<TabSignals> {
         compute_tab_signals(tabs, &self.scan)
+    }
+}
+
+/// Whether a session in `status` for `in_status` counts as in operation. A session that has not run
+/// a turn never does: a resumed one reports a finished turn the moment it opens.
+fn in_operation(
+    status: &CLIAgentSessionStatus,
+    turn_started: bool,
+    in_status: Duration,
+    hold: Duration,
+) -> bool {
+    match status {
+        CLIAgentSessionStatus::Blocked { .. } => true,
+        CLIAgentSessionStatus::InProgress => turn_started,
+        CLIAgentSessionStatus::Success
+        | CLIAgentSessionStatus::Failed { .. }
+        | CLIAgentSessionStatus::Cancelled => turn_started && in_status < hold,
     }
 }
 

@@ -8,7 +8,6 @@ use serde::{Deserialize, Serialize};
 use settings::Setting as _;
 use warp_core::context_flag::ContextFlag;
 use warp_core::ui::builder::UiBuilder;
-use warp_core::ui::theme::AnsiColors;
 use warp_core::ui::theme::color::internal_colors;
 use warpui::r#async::{SpawnedFutureHandle, Timer};
 use warpui::elements::{
@@ -43,14 +42,17 @@ use crate::terminal::shared_session::SharedSessionStatus;
 use crate::terminal::shared_session::manager::Manager;
 use crate::terminal::shared_session::render_util::shared_session_indicator_color;
 use crate::terminal::view::TerminalViewState;
-use crate::themes::theme::{AnsiColorIdentifier, Fill as ThemeFill, VerticalGradient};
+use crate::themes::theme::{Fill as ThemeFill, VerticalGradient};
 use crate::ui_components::buttons::icon_button;
-use crate::ui_components::color_dot::{TAB_COLOR_OPTIONS, render_color_dot, vivid_tab_color};
+use crate::ui_components::color_dot::{
+    TAB_COLOR_OPTIONS, TAB_SHADE_OPTIONS, TabColor, TabShade, render_color_dot,
+};
 use crate::ui_components::icons::{ICON_DIMENSIONS, Icon};
 use crate::util::bindings::{keybinding_name_to_display_string, keybinding_name_to_keystroke};
 use crate::util::color::{Opacity, coloru_with_opacity};
 use crate::util::truncation::truncate_from_end;
 use crate::window_settings::WindowSettings;
+use crate::workspace::group_tab_colors::group_color;
 use crate::workspace::sync_inputs::SyncedInputState;
 use crate::workspace::tab_group::{TabGroup, TabGroupId};
 use crate::workspace::tab_settings::{
@@ -286,16 +288,13 @@ pub enum SelectedTabColor {
     /// User explicitly cleared the color (overrides any default).
     Cleared,
     /// User explicitly chose this color.
-    Color(AnsiColorIdentifier),
+    Color(TabColor),
 }
 
 impl SelectedTabColor {
     /// Resolves the effective tab color: manual selection takes priority,
     /// falling back to `default` when no override is set.
-    pub(crate) fn resolve(
-        self,
-        default: Option<AnsiColorIdentifier>,
-    ) -> Option<AnsiColorIdentifier> {
+    pub(crate) fn resolve(self, default: Option<TabColor>) -> Option<TabColor> {
         match self {
             SelectedTabColor::Color(c) => Some(c),
             SelectedTabColor::Cleared => None,
@@ -304,7 +303,7 @@ impl SelectedTabColor {
     }
 }
 
-pub(crate) fn next_tab_color(current: Option<AnsiColorIdentifier>) -> SelectedTabColor {
+pub(crate) fn next_tab_color(current: Option<TabColor>) -> SelectedTabColor {
     match current.and_then(|color| {
         TAB_COLOR_OPTIONS
             .iter()
@@ -357,7 +356,7 @@ pub struct TabData {
     pub tooltip_mouse_state: MouseStateHandle,
     pub draggable_state: DraggableState,
     /// Color derived from the directory→color mapping (set automatically).
-    pub default_directory_color: Option<AnsiColorIdentifier>,
+    pub default_directory_color: Option<TabColor>,
     /// Color chosen manually by the user (e.g. right-click menu).
     pub selected_color: SelectedTabColor,
     pub indicator_hover_state: MouseStateHandle,
@@ -370,7 +369,9 @@ pub struct TabData {
     pub in_multi_selection: bool,
     /// True when this tab is pinned to the front of the tab list.
     pub pinned: bool,
-    /// True when this tab chimes as its agent finishes a turn.
+    /// The shade of its group's color this tab is drawn in.
+    pub group_shade: TabShade,
+    /// True unless the user silenced the chime this tab plays as its agent finishes a turn.
     pub finish_chime: bool,
 }
 
@@ -392,12 +393,13 @@ impl TabData {
             group_id: None,
             in_multi_selection: false,
             pinned: false,
-            finish_chime: false,
+            group_shade: TabShade::default(),
+            finish_chime: true,
         }
     }
 
     /// The resolved tab color: manual selection takes priority over directory default.
-    pub fn color(&self) -> Option<AnsiColorIdentifier> {
+    pub fn color(&self) -> Option<TabColor> {
         self.selected_color.resolve(self.default_directory_color)
     }
 
@@ -452,8 +454,6 @@ impl TabData {
         pane_name_target: Option<PaneNameMenuTarget>,
         ctx: &AppContext,
     ) -> Vec<MenuItem<WorkspaceAction>> {
-        let appearance = Appearance::as_ref(ctx);
-        let terminal_colors = appearance.theme().terminal_colors().normal;
         let mut menu_items = vec![];
 
         for section_items in [
@@ -464,7 +464,7 @@ impl TabData {
             self.modify_tab_menu_items(index, can_move_left, can_move_right, pane_name_target, ctx),
             self.close_tab_menu_items(index, tabs_len, ctx),
             Self::save_config_menu_items(index),
-            self.color_option_menu_items(index, terminal_colors),
+            self.color_option_menu_items(index, tab_groups),
         ] {
             // Skip empty sections so we don't emit a trailing separator (e.g.
             // when a grouped tab hides the color picker).
@@ -880,26 +880,24 @@ impl TabData {
     fn color_option_menu_items(
         &self,
         index: usize,
-        terminal_colors: AnsiColors,
+        tab_groups: &HashMap<TabGroupId, TabGroup>,
     ) -> Vec<MenuItem<WorkspaceAction>> {
-        if FeatureFlag::DirectoryTabColors.is_enabled() {
+        if let Some(group_color) = group_color(self, tab_groups) {
+            shade_picker_menu_items(group_color, self.group_shade, index)
+        } else if FeatureFlag::DirectoryTabColors.is_enabled() {
             color_picker_menu_items(self.color(), ColorPickerTarget::Tab { tab_index: index })
         } else {
-            self.legacy_color_option_menu_items(index, terminal_colors)
+            self.legacy_color_option_menu_items(index)
         }
     }
 
     /// Legacy icon-based color picker with toggle behavior.
-    fn legacy_color_option_menu_items(
-        &self,
-        index: usize,
-        terminal_colors: AnsiColors,
-    ) -> Vec<MenuItem<WorkspaceAction>> {
+    fn legacy_color_option_menu_items(&self, index: usize) -> Vec<MenuItem<WorkspaceAction>> {
         vec![MenuItem::ItemsRow {
             items: TAB_COLOR_OPTIONS
                 .iter()
                 .map(|color_option| {
-                    let color = color_option.to_ansi_color(&terminal_colors);
+                    let color = color_option.to_coloru();
                     MenuItemFields::new_with_icon(
                         if self.color() == Some(*color_option) {
                             TAB_NO_COLOR_ICON_PATH
@@ -907,7 +905,7 @@ impl TabData {
                             TAB_COLOR_ICON_PATH
                         },
                         color.into(),
-                        color_option.to_string(),
+                        color_option.label().to_owned(),
                     )
                     .no_highlight_on_hover()
                     .with_on_select_action(WorkspaceAction::ToggleTabColor {
@@ -930,7 +928,7 @@ pub(crate) enum ColorPickerTarget {
 }
 
 impl ColorPickerTarget {
-    fn toggle_action(self, color: AnsiColorIdentifier) -> WorkspaceAction {
+    fn toggle_action(self, color: TabColor) -> WorkspaceAction {
         match self {
             ColorPickerTarget::Tab { tab_index } => {
                 WorkspaceAction::ToggleTabColor { color, tab_index }
@@ -942,13 +940,18 @@ impl ColorPickerTarget {
     }
 }
 
-/// Builds the shared dot-based color picker menu section (a single custom row)
+/// Dots per row of the color picker, so the clear dot and the 15 colors split into two even rows
+/// that fit the menu's width.
+const COLOR_PICKER_DOTS_PER_ROW: usize = 8;
+const COLOR_PICKER_ROW_SPACING: f32 = 6.;
+
+/// Builds the shared dot-based color picker menu section (a single custom item)
 /// used by both the per-tab and per-group color selectors. The leading dot clears
 /// the color; the rest are the `TAB_COLOR_OPTIONS`. `current_color` drives the
 /// selected-dot ring and the clear dot's toggle-off; `target` selects which toggle
 /// action is dispatched on click, either tab or group color selection.
 pub(crate) fn color_picker_menu_items(
-    current_color: Option<AnsiColorIdentifier>,
+    current_color: Option<TabColor>,
     target: ColorPickerTarget,
 ) -> Vec<MenuItem<WorkspaceAction>> {
     let mouse_states: Vec<MouseStateHandle> = (0..TAB_COLOR_OPTIONS.len() + 1)
@@ -961,11 +964,7 @@ pub(crate) fn color_picker_menu_items(
                 let theme = appearance.theme();
                 let ring_color: ColorU = theme.accent().into();
 
-                let mut row = Flex::row()
-                    .with_main_axis_alignment(MainAxisAlignment::SpaceEvenly)
-                    .with_cross_axis_alignment(CrossAxisAlignment::Center)
-                    .with_main_axis_size(MainAxisSize::Max);
-
+                let mut dots = Vec::with_capacity(mouse_states.len());
                 for (ansi_id, mouse_state) in std::iter::once(None)
                     .chain(TAB_COLOR_OPTIONS.iter().copied().map(Some))
                     .zip(mouse_states.iter().cloned())
@@ -976,11 +975,11 @@ pub(crate) fn color_picker_menu_items(
                     };
                     let dot_color: ColorU = match ansi_id {
                         None => ColorU::transparent_black(),
-                        Some(id) => vivid_tab_color(id),
+                        Some(id) => id.to_coloru(),
                     };
                     let tooltip = match ansi_id {
                         None => "Default (no color)".to_string(),
-                        Some(id) => id.to_string(),
+                        Some(id) => id.label().to_owned(),
                     };
 
                     let dot = render_color_dot(
@@ -1002,10 +1001,76 @@ pub(crate) fn color_picker_menu_items(
                         ctx.dispatch_typed_action(MenuAction::Close(true));
                     });
 
-                    row.add_child(dot.finish());
+                    dots.push(dot.finish());
                 }
 
-                row.finish()
+                let mut rows = Flex::column().with_spacing(COLOR_PICKER_ROW_SPACING);
+                let mut dots = dots.into_iter().peekable();
+                while dots.peek().is_some() {
+                    rows.add_child(
+                        Flex::row()
+                            .with_main_axis_alignment(MainAxisAlignment::SpaceEvenly)
+                            .with_cross_axis_alignment(CrossAxisAlignment::Center)
+                            .with_main_axis_size(MainAxisSize::Max)
+                            .with_children(dots.by_ref().take(COLOR_PICKER_DOTS_PER_ROW))
+                            .finish(),
+                    );
+                }
+                rows.finish()
+            }),
+            None,
+        )
+        .no_highlight_on_hover()
+        .with_no_interaction_on_hover(),
+    )]
+}
+
+/// Builds the picker a tab in a colored group gets in place of the color picker: one dot per shade
+/// of `group_color`, with `current_shade` ringed.
+fn shade_picker_menu_items(
+    group_color: TabColor,
+    current_shade: TabShade,
+    tab_index: usize,
+) -> Vec<MenuItem<WorkspaceAction>> {
+    let mouse_states: Vec<MouseStateHandle> = TAB_SHADE_OPTIONS
+        .iter()
+        .map(|_| MouseStateHandle::default())
+        .collect();
+
+    vec![MenuItem::Item(
+        MenuItemFields::new_with_custom_label(
+            Arc::new(move |_is_selected, _is_hovered, appearance, _app| {
+                let theme = appearance.theme();
+                let dots = TAB_SHADE_OPTIONS
+                    .iter()
+                    .copied()
+                    .zip(mouse_states.iter().cloned())
+                    .map(|(shade, mouse_state)| {
+                        render_color_dot(
+                            mouse_state,
+                            shade.apply(group_color.to_coloru()),
+                            shade == current_shade,
+                            theme.accent().into(),
+                            false,
+                            theme.foreground(),
+                            shade.label().to_owned(),
+                            appearance,
+                        )
+                        .on_click(move |ctx, _, _| {
+                            ctx.dispatch_typed_action(WorkspaceAction::SetTabGroupShade {
+                                shade,
+                                tab_index,
+                            });
+                            ctx.dispatch_typed_action(MenuAction::Close(true));
+                        })
+                        .finish()
+                    });
+                Flex::row()
+                    .with_main_axis_alignment(MainAxisAlignment::SpaceEvenly)
+                    .with_cross_axis_alignment(CrossAxisAlignment::Center)
+                    .with_main_axis_size(MainAxisSize::Max)
+                    .with_children(dots)
+                    .finish()
             }),
             None,
         )
@@ -1122,10 +1187,10 @@ impl TabStyles {
 
     /// Returns the default styling (based on the current settings and ui builder, hence not
     /// implementing Default trait).
-    fn default(appearance: &Appearance, tab_color: Option<AnsiColorIdentifier>) -> TabStyles {
+    fn default(appearance: &Appearance, tab_color: Option<TabColor>) -> TabStyles {
         let theme = appearance.theme();
         let active_tab_bar_color: Option<ThemeFill> =
-            tab_color.map(|color| color.to_ansi_color(&theme.terminal_colors().normal).into());
+            tab_color.map(|color| color.to_coloru().into());
         let error_color = theme.ui_error_color();
         let sharing_color = shared_session_indicator_color(appearance);
         let background = active_tab_bar_color.map(|color| {
@@ -1287,7 +1352,7 @@ impl<'a> TabComponent<'a> {
 
     /// Overrides the effective color used to build tab styles. Used when the
     /// tab's color should be driven by its group rather than its own data.
-    pub fn with_effective_color(mut self, color: Option<AnsiColorIdentifier>) -> Self {
+    pub fn with_effective_color(mut self, color: Option<TabColor>) -> Self {
         self.styles = TabStyles::default(self.appearance, color);
         self
     }

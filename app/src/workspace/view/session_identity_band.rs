@@ -20,19 +20,19 @@ use warpui::elements::{
 };
 use warpui::fonts::{Properties, Weight};
 use warpui::text_layout::ClipConfig;
-use warpui::{AppContext, EntityId, ViewContext};
+use warpui::{AppContext, EntityId, SingletonEntity as _, ViewContext};
 
 use super::Workspace;
 use crate::appearance::Appearance;
 use crate::code::buffer_location::LocalOrRemotePath;
 use crate::pane_group::PaneGroup;
-use crate::ui_components::color_dot::vivid_tab_color;
 use crate::ui_components::icons::Icon;
-use crate::workspace::group_tab_colors::display_tab_color;
+use crate::workspace::group_tab_colors::display_tab_fill;
 use crate::workspace::session_signals::scanner::ResourceKind;
 use crate::workspace::session_signals::ui::{
     self as signals_ui, CONTESTED_FILE_COLOR, SHARED_CHECKOUT_COLOR,
 };
+use crate::workspace::tab_settings::TabSettings;
 
 const FLASH_DURATION: Duration = Duration::from_millis(700);
 const GROUP_FONT_SIZE: f32 = 11.;
@@ -91,8 +91,15 @@ impl Workspace {
             .into_iter()
             .nth(self.active_tab_index)
             .unwrap_or_default();
-        let color = display_tab_color(tab, &self.tab_groups, app)
-            .map(vivid_tab_color)
+        let intensity = TabSettings::as_ref(app).session_band_intensity;
+        let color = display_tab_fill(tab, &self.tab_groups, app)
+            .map(|color| {
+                blend(
+                    appearance.theme().background().into_solid(),
+                    color,
+                    intensity.color_share(),
+                )
+            })
             .unwrap_or(NEUTRAL_COLOR);
         let is_flashing = FLASH_STARTS
             .lock()
@@ -264,6 +271,19 @@ fn render_chip(
         .with_horizontal_padding(8.)
         .with_vertical_padding(2.)
         .finish()
+}
+
+/// `color` laid over `background` covering `share` of it, from 0 (all background) to 1 (all color).
+fn blend(background: ColorU, color: ColorU, share: f32) -> ColorU {
+    let channel = |from: u8, to: u8| {
+        (f32::from(from) + (f32::from(to) - f32::from(from)) * share).round() as u8
+    };
+    ColorU {
+        r: channel(background.r, color.r),
+        g: channel(background.g, color.g),
+        b: channel(background.b, color.b),
+        a: 255,
+    }
 }
 
 /// Black or white, whichever reads better on `background`.

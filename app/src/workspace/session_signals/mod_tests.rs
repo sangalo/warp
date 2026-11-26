@@ -4,7 +4,8 @@ use std::time::{Duration, SystemTime};
 
 use super::scanner::{ResourceKind, ResourceState, ScanResult};
 use super::subagents::{Subagent, SubagentState};
-use super::{TabSessionFacts, WaitReason, compute_tab_signals};
+use super::{TabSessionFacts, WaitReason, compute_tab_signals, in_operation};
+use crate::terminal::cli_agent_sessions::CLIAgentSessionStatus;
 
 fn agent_tab(uuid: &str, checkout: &str, session_id: &str) -> TabSessionFacts {
     TabSessionFacts {
@@ -132,4 +133,31 @@ fn gathers_subagents_of_every_session_in_a_split_tab() {
     let ids: Vec<_> = signals[0].subagents.iter().map(|s| s.id.as_str()).collect();
     assert_eq!(ids, vec!["older", "newer"]);
     assert!(signals[1].subagents.is_empty());
+}
+
+#[test]
+fn a_session_is_in_operation_while_working_and_shortly_after() {
+    let hold = Duration::from_secs(300);
+    let working = CLIAgentSessionStatus::InProgress;
+    let done = CLIAgentSessionStatus::Success;
+    assert!(in_operation(&working, true, Duration::from_secs(900), hold));
+    assert!(in_operation(&done, true, Duration::from_secs(60), hold));
+    assert!(!in_operation(&done, true, Duration::from_secs(301), hold));
+}
+
+#[test]
+fn a_session_that_never_ran_a_turn_is_not_in_operation() {
+    let hold = Duration::from_secs(300);
+    assert!(!in_operation(
+        &CLIAgentSessionStatus::InProgress,
+        false,
+        Duration::ZERO,
+        hold
+    ));
+    assert!(!in_operation(
+        &CLIAgentSessionStatus::Success,
+        false,
+        Duration::ZERO,
+        hold
+    ));
 }

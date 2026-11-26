@@ -3,9 +3,11 @@
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use pathfinder_color::ColorU;
 use pathfinder_geometry::vector::vec2f;
+use settings::Setting as _;
 use warp_core::ui::color::coloru_with_opacity;
 use warp_core::ui::theme::Fill as ThemeFill;
 use warpui::elements::{
@@ -21,11 +23,10 @@ use super::Workspace;
 use super::session_identity_band::tab_identity_name;
 use crate::appearance::Appearance;
 use crate::terminal::cli_agent_sessions::CLIAgentSessionsModel;
-use crate::ui_components::color_dot::vivid_tab_color;
 use crate::ui_components::icons::Icon;
 use crate::user_config::WarpConfig;
 use crate::workspace::action::WorkspaceAction;
-use crate::workspace::group_tab_colors::display_tab_color;
+use crate::workspace::group_tab_colors::display_tab_fill;
 use crate::workspace::session_signals::scanner::{ResourceKind, ResourceState};
 use crate::workspace::session_signals::server::{self, ServerPaneObservation};
 use crate::workspace::session_signals::subagents::Subagent;
@@ -36,6 +37,7 @@ use crate::workspace::session_signals::ui::{
 use crate::workspace::session_signals::{
     SessionSignalsModel, TabSignals, WaitReason, sounds, subagents_ui,
 };
+use crate::workspace::tab_settings::TabSettings;
 
 const SIGNAL_BORDER_WIDTH: f32 = 1.5;
 pub(super) const TITLE_BAR_RESOURCES_POSITION_ID: &str = "session_signals_title_bar_resources";
@@ -126,6 +128,30 @@ impl Workspace {
         }
     }
 
+    /// Indices of the tabs shown at the top of the vertical tabs panel because an agent in them is
+    /// in operation. Empty when the setting is off.
+    pub(super) fn tabs_in_operation(&self, app: &AppContext) -> Vec<usize> {
+        let settings = TabSettings::as_ref(app);
+        if !*settings.vertical_tabs_active_on_top.value() {
+            return Vec::new();
+        }
+        let hold =
+            Duration::from_secs(*settings.vertical_tabs_active_on_top_idle_minutes.value() * 60);
+        let model = SessionSignalsModel::as_ref(app);
+        self.tabs
+            .iter()
+            .enumerate()
+            .filter(|(_, tab)| {
+                tab.pane_group
+                    .as_ref(app)
+                    .terminal_views(app)
+                    .iter()
+                    .any(|terminal_view| model.is_in_operation(terminal_view.id(), hold, app))
+            })
+            .map(|(tab_index, _)| tab_index)
+            .collect()
+    }
+
     /// Signals for every tab, indexed like `self.tabs`.
     pub(super) fn session_signals(&self, app: &AppContext) -> Vec<TabSignals> {
         let model = SessionSignalsModel::as_ref(app);
@@ -175,7 +201,7 @@ impl Workspace {
                 .then(|| ResourceHolder {
                     tab_index: Some(tab_index),
                     name: tab_identity_name(pane_group, app),
-                    color: display_tab_color(tab, &self.tab_groups, app).map(vivid_tab_color),
+                    color: display_tab_fill(tab, &self.tab_groups, app),
                 })
         })
     }
@@ -326,21 +352,24 @@ fn dashed_border(color: ColorU) -> Border {
 
 /// Puts `signals`' badges at the top right of the tab at `tab_index`, its running subagents at the
 /// bottom right, and outlines it in the color of its strongest signal, pulsing while the tab waits
-/// on the user. `finish_chime` adds a speaker badge, since the toggle itself only shows on hover.
+/// on the user. `is_chime_muted` adds a crossed speaker badge, since the toggle itself only shows on
+/// hover.
 ///
 /// Badges are plain positioned children, not overlays: an overlay layer is not clipped, so inside
-/// the scrolling tab list a badge would stay painted after its card scrolled out of view.
+/// the scrolling tab list a badge would stay painted after its card scrolled out of view. They are
+/// also unbounded: a bounded child is pushed back inside the window, so a badge whose card scrolled
+/// past the top or bottom edge would leave its card and float over another one.
 pub(super) fn decorate_tab_with_signals(
     content: Box<dyn Element>,
     tab_index: usize,
     signals: Option<&TabSignals>,
-    finish_chime: bool,
+    is_chime_muted: bool,
     appearance: &Appearance,
 ) -> Box<dyn Element> {
     let default_signals = TabSignals::default();
     let signals = match signals {
         Some(signals) => signals,
-        None if finish_chime => &default_signals,
+        None if is_chime_muted => &default_signals,
         None => return content,
     };
     let running_subagents = signals.subagents.iter().filter(|s| s.is_running()).count();
@@ -355,14 +384,14 @@ pub(super) fn decorate_tab_with_signals(
                     -SUBAGENT_COUNTER_RIGHT_INSET,
                     -SUBAGENT_COUNTER_BOTTOM_INSET,
                 ),
-                ParentOffsetBounds::ParentByPosition,
+                ParentOffsetBounds::Unbounded,
                 ParentAnchor::BottomRight,
                 ChildAnchor::BottomRight,
             ),
         );
         stack.finish()
     };
-    let badges = render_tab_badges(signals, tab_index, finish_chime, appearance);
+    let badges = render_tab_badges(signals, tab_index, is_chime_muted, appearance);
     let border_color = tab_border_color(signals).map(|color| {
         if color == WAITING_COLOR && matches!(signals.waiting, Some((WaitReason::Blocked, _))) {
             pulsing(color)
@@ -391,7 +420,7 @@ pub(super) fn decorate_tab_with_signals(
                 badges,
                 OffsetPositioning::offset_from_parent(
                     vec2f(-BADGE_INSET, BADGE_INSET),
-                    ParentOffsetBounds::ParentByPosition,
+                    ParentOffsetBounds::Unbounded,
                     ParentAnchor::TopRight,
                     ChildAnchor::TopRight,
                 ),

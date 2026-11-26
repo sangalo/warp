@@ -3,7 +3,8 @@ use std::path::Path;
 
 use settings::macros::define_settings_group;
 use settings::{RespectUserSyncSetting, SupportedPlatforms, SyncToCloud};
-use warp_core::ui::theme::AnsiColorIdentifier;
+
+use crate::ui_components::color_dot::TabColor;
 
 #[derive(
     Default,
@@ -67,6 +68,51 @@ settings::macros::implement_setting_for_enum!(
     private: false,
     toml_path: "appearance.tabs.tab_close_button_position",
     description: "Position of the close button on tabs.",
+);
+
+/// How strongly the band above the active session is filled with the tab's color.
+#[derive(
+    Default,
+    Debug,
+    serde::Serialize,
+    serde::Deserialize,
+    PartialEq,
+    Copy,
+    Clone,
+    schemars::JsonSchema,
+    settings_value::SettingsValue,
+)]
+#[schemars(
+    description = "How strongly the band above the active session is filled with the tab's color.",
+    rename_all = "snake_case"
+)]
+pub enum SessionBandIntensity {
+    #[default]
+    Soft,
+    Medium,
+    Solid,
+}
+
+impl SessionBandIntensity {
+    /// The share of the tab's color mixed into the window background, from 0 to 1.
+    pub fn color_share(self) -> f32 {
+        match self {
+            SessionBandIntensity::Soft => 0.3,
+            SessionBandIntensity::Medium => 0.55,
+            SessionBandIntensity::Solid => 1.,
+        }
+    }
+}
+
+settings::macros::implement_setting_for_enum!(
+    SessionBandIntensity,
+    TabSettings,
+    SupportedPlatforms::ALL,
+    SyncToCloud::Globally(RespectUserSyncSetting::Yes),
+    surface: settings::SettingSurfaces::GUI,
+    private: false,
+    toml_path: "appearance.tabs.session_band_intensity",
+    description: "How strongly the band above the active session is filled with the tab's color.",
 );
 
 /// Visibility options for workspace decorations like the tab bar.
@@ -155,11 +201,11 @@ pub enum DirectoryTabColor {
     Unassigned,
     /// Directory is tracked with a specific color.
     #[schemars(description = "The directory is assigned a specific color.")]
-    Color(AnsiColorIdentifier),
+    Color(TabColor),
 }
 
 impl DirectoryTabColor {
-    pub(crate) fn ansi_color(self) -> Option<AnsiColorIdentifier> {
+    pub(crate) fn ansi_color(self) -> Option<TabColor> {
         match self {
             DirectoryTabColor::Color(c) => Some(c),
             DirectoryTabColor::Suppressed | DirectoryTabColor::Unassigned => None,
@@ -572,10 +618,31 @@ define_settings_group!(TabSettings, settings: [
         toml_path: "appearance.vertical_tabs.show_details_on_hover",
         description: "Whether to show a details sidecar when hovering over a vertical tab.",
     },
+    vertical_tabs_active_on_top: VerticalTabsActiveOnTop {
+        type: bool,
+        default: false,
+        supported_platforms: SupportedPlatforms::ALL,
+        sync_to_cloud: SyncToCloud::Globally(RespectUserSyncSetting::Yes),
+        surface: settings::SettingSurfaces::GUI,
+        private: false,
+        toml_path: "appearance.vertical_tabs.active_on_top",
+        description: "Whether vertical tabs whose agent is working move to the top of the panel.",
+    },
+    vertical_tabs_active_on_top_idle_minutes: VerticalTabsActiveOnTopIdleMinutes {
+        type: u64,
+        default: 5,
+        supported_platforms: SupportedPlatforms::ALL,
+        sync_to_cloud: SyncToCloud::Globally(RespectUserSyncSetting::Yes),
+        surface: settings::SettingSurfaces::GUI,
+        private: false,
+        toml_path: "appearance.vertical_tabs.active_on_top_idle_minutes",
+        description: "Minutes a vertical tab stays at the top of the panel after its agent stops working.",
+    },
     header_toolbar_chip_selection: HeaderToolbarChipSelection,
     new_tab_placement: NewTabPlacement,
     workspace_decoration_visibility: WorkspaceDecorationVisibility,
     close_button_position: TabCloseButtonPosition,
+    session_band_intensity: SessionBandIntensity,
     directory_tab_colors: DirectoryTabColors,
 ]);
 

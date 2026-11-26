@@ -37,9 +37,7 @@ impl SearchItemTrait for SearchItem {
         appearance: &Appearance,
     ) -> Box<dyn Element> {
         let color = if let Some(tab_color) = self.tab.color {
-            tab_color
-                .to_ansi_color(&appearance.theme().terminal_colors().normal)
-                .into()
+            tab_color.to_coloru()
         } else {
             highlight_state.icon_fill(appearance).into_solid()
         };

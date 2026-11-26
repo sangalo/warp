@@ -106,7 +106,7 @@ use crate::suggestions::ignored_suggestions_model::SuggestionType;
 use crate::tab::SelectedTabColor;
 use crate::terminal::ShellLaunchData;
 use crate::terminal::history::PersistedCommand;
-use crate::themes::theme::AnsiColorIdentifier;
+use crate::ui_components::color_dot::{TabColor, TabShade};
 use crate::workflows::WorkflowId;
 use crate::workspace::tab_group::TabGroupId;
 use crate::workspaces::team::Team as TeamMetadata;
@@ -1056,6 +1056,13 @@ fn save_app_state(conn: &mut SqliteConnection, app_state: &AppState) -> Result<(
                         .group_id
                         .and_then(|group_id| tab_group_row_ids.get(&group_id).copied()),
                     pinned: tab.pinned,
+                    group_shade: match tab.group_shade {
+                        TabShade::Base => None,
+                        TabShade::Lightest
+                        | TabShade::Lighter
+                        | TabShade::Darker
+                        | TabShade::Darkest => serde_yaml::to_string(&tab.group_shade).ok(),
+                    },
                 })
                 .collect();
 
@@ -2599,13 +2606,18 @@ fn read_sqlite_data(
                                     .and_then(|s| {
                                         serde_yaml::from_str::<SelectedTabColor>(s).ok().or_else(
                                             || {
-                                                // Fall back to the old format which stored a bare AnsiColorIdentifier
-                                                serde_yaml::from_str::<AnsiColorIdentifier>(s)
+                                                // Fall back to the old format which stored a bare color name
+                                                serde_yaml::from_str::<TabColor>(s)
                                                     .ok()
                                                     .map(SelectedTabColor::Color)
                                             },
                                         )
                                     })
+                                    .unwrap_or_default(),
+                                group_shade: tab
+                                    .group_shade
+                                    .as_deref()
+                                    .and_then(|s| serde_yaml::from_str(s).ok())
                                     .unwrap_or_default(),
                                 left_panel,
                                 right_panel,

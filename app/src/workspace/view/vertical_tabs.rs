@@ -15,9 +15,12 @@ use warp_core::context_flag::ContextFlag;
 use warp_core::telemetry::TelemetryEvent as _;
 use warp_core::ui::Icon as WarpIcon;
 use warp_core::ui::color::blend::Blend;
-use warp_core::ui::color::coloru_with_opacity;
+use warp_core::ui::color::contrast::{
+    MinimumAllowedContrast, foreground_color_with_minimum_contrast,
+};
+use warp_core::ui::color::{Rgb, coloru_with_opacity};
 use warp_core::ui::theme::color::internal_colors;
-use warp_core::ui::theme::{AnsiColorIdentifier, ColorScheme, Fill as WarpThemeFill, WarpTheme};
+use warp_core::ui::theme::{ColorScheme, Fill as WarpThemeFill, WarpTheme};
 use warpui::elements::{
     Border, ChildAnchor, Clipped, ClippedScrollStateHandle, ClippedScrollable, ConstrainedBox,
     Container, CornerRadius, CrossAxisAlignment, DispatchEventResult, DragAxis, DragBarSide,
@@ -67,7 +70,7 @@ use crate::terminal::{CLIAgent, TerminalView};
 use crate::themes::theme::Fill as ThemeFill;
 use crate::ui_components::agent_icon::terminal_view_agent_icon_variant;
 use crate::ui_components::buttons::combo_inner_button;
-use crate::ui_components::color_dot::vivid_tab_color;
+use crate::ui_components::color_dot::TabColor;
 use crate::ui_components::icon_with_status::{IconWithStatusVariant, render_icon_with_status};
 use crate::ui_components::icons::Icon as UiIcon;
 use crate::util::bindings::keybinding_name_to_display_string;
@@ -470,10 +473,21 @@ fn render_pane_row_element(
             }))
             .finish();
         let pane = if is_agent_working {
-            let line_color = match pane_color {
-                Some(ThemeFill::Solid(color)) => color,
-                Some(_) | None => theme.accent().into_solid(),
+            let theme_background = theme.background().into_solid();
+            let (line_color, row_background) = match pane_color {
+                // Against the strongest tint the row takes, so the line stays visible when the
+                // row is selected too.
+                Some(ThemeFill::Solid(color)) => (
+                    color,
+                    theme_background.blend(&coloru_with_opacity(color, TAB_COLOR_SELECTED_OPACITY)),
+                ),
+                Some(_) | None => (theme.accent().into_solid(), theme_background),
             };
+            let line_color = foreground_color_with_minimum_contrast(
+                line_color,
+                Rgb::from(row_background),
+                MinimumAllowedContrast::NonText,
+            );
             WorkingSweep::new(pane, line_color, corner_radius).finish()
         } else {
             pane
@@ -761,6 +775,7 @@ pub(super) struct VerticalTabsPanelState {
     show_pr_link_info_tooltip_mouse_state: MouseStateHandle,
     show_diff_stats_mouse_state: MouseStateHandle,
     show_details_on_hover_mouse_state: MouseStateHandle,
+    active_on_top_mouse_state: MouseStateHandle,
     panel_right_click_mouse_state: MouseStateHandle,
     pub(super) show_settings_popup: bool,
 }
@@ -799,6 +814,7 @@ impl Default for VerticalTabsPanelState {
             show_pr_link_info_tooltip_mouse_state: Default::default(),
             show_diff_stats_mouse_state: Default::default(),
             show_details_on_hover_mouse_state: Default::default(),
+            active_on_top_mouse_state: Default::default(),
             panel_right_click_mouse_state: Default::default(),
             show_settings_popup: false,
         }
@@ -1958,6 +1974,34 @@ fn render_groups(
     let session_signals = workspace.session_signals(app);
     session_signals_panel::set_signals_for_render(session_signals);
 
+    // Tabs in operation are drawn first and left out of their own place, so they fall back into it
+    // by themselves once they stop. A search or a drag works on the real order.
+    let tabs_on_top = if query.is_empty() && !is_any_pane_dragging && ghost_state.is_none() {
+        workspace.tabs_in_operation(app)
+    } else {
+        Vec::new()
+    };
+    for &tab_index in &tabs_on_top {
+        groups.add_child(render_tab_group(
+            state,
+            workspace,
+            tab_index,
+            &workspace.tabs[tab_index],
+            None,
+            TabGroupDragState {
+                is_any_pane_dragging,
+                insert_before_index: tab_index,
+                insert_after_index: None,
+            },
+            false,
+            app,
+        ));
+    }
+    let visible_tabs: Vec<_> = visible_tabs
+        .into_iter()
+        .filter(|(tab_index, _)| !tabs_on_top.contains(tab_index))
+        .collect();
+
     // Consecutive tabs sharing a group_id collapse into a single group container.
     // TODO(johnturcoo) adopt horizontal tabs 'tab slot' pattern to remove this while loop.
     let total_visible = visible_tabs.len();
@@ -2487,7 +2531,7 @@ fn render_tab_group_internal(
             group_content,
             tab_index,
             session_signals_panel::signals_for_tab(tab_index).as_ref(),
-            tab.finish_chime,
+            !tab.finish_chime,
             appearance,
         );
         let mut stack = Stack::new().with_child(group_content);
@@ -2891,7 +2935,7 @@ fn render_grouped_tabs_header(
         .with_height(VERTICAL_TABS_ICON_SIZE)
         .finish();
 
-    let group_vivid_color = group.color.resolve(None).map(vivid_tab_color);
+    let group_vivid_color = group.color.resolve(None).map(TabColor::to_coloru);
     let title_element: Box<dyn Element> =
         if let Some(editor) = rename_editor.filter(|_| is_being_renamed) {
             render_inline_tab_rename_editor(editor, appearance, app)
@@ -5759,23 +5803,23 @@ fn lighten_for_dark_background(color: ColorU, theme: &WarpTheme) -> ColorU {
 }
 
 /// Resolves the rendered color mode for a tab's panes: the color of the tab's group
-/// (`group_color`) applies to the whole tab, then a manual `selected_color` override, then
+/// (`group_color`), in the tab's shade, applies to the whole tab, then a manual `selected_color` override, then
 /// per-pane directory colors, and finally the color of the tab's repository.
 fn compute_tab_group_color_mode(
     tab: &TabData,
-    group_color: Option<AnsiColorIdentifier>,
+    group_color: Option<TabColor>,
     pane_group: &PaneGroup,
     visible_pane_ids: &[PaneId],
     app: &AppContext,
 ) -> TabGroupColorMode {
     if let Some(color) = group_color {
-        return TabGroupColorMode::Uniform(vivid_tab_color(color).into());
+        return TabGroupColorMode::Uniform(tab.group_shade.apply(color.to_coloru()).into());
     }
 
     // A manual color override applies to the whole tab.
     if !matches!(tab.selected_color, SelectedTabColor::Unset) {
         return match tab.selected_color.resolve(tab.default_directory_color) {
-            Some(color) => TabGroupColorMode::Uniform(vivid_tab_color(color).into()),
+            Some(color) => TabGroupColorMode::Uniform(color.to_coloru().into()),
             None => TabGroupColorMode::None,
         };
     }
@@ -5784,7 +5828,7 @@ fn compute_tab_group_color_mode(
         .directory_tab_colors
         .value()
         .clone();
-    let per_pane: HashMap<PaneId, Option<AnsiColorIdentifier>> = visible_pane_ids
+    let per_pane: HashMap<PaneId, Option<TabColor>> = visible_pane_ids
         .iter()
         .map(|&pane_id| {
             let color = match pane_group.terminal_view_from_pane_id(pane_id, app) {
@@ -5829,7 +5873,7 @@ fn compute_tab_group_color_mode(
         .collect();
 
     let has_uncolored = per_pane.values().any(|c| c.is_none());
-    let mut distinct_colors: Vec<AnsiColorIdentifier> = Vec::new();
+    let mut distinct_colors: Vec<TabColor> = Vec::new();
     for color in per_pane.values().flatten() {
         if !distinct_colors.contains(color) {
             distinct_colors.push(*color);
@@ -5841,17 +5885,17 @@ fn compute_tab_group_color_mode(
 
     if distinct_colors.is_empty() {
         match group_tab_colors::pane_group_repo_color(&tab.pane_group, app) {
-            Some(color) => TabGroupColorMode::Uniform(vivid_tab_color(color).into()),
+            Some(color) => TabGroupColorMode::Uniform(color.to_coloru().into()),
             None => TabGroupColorMode::None,
         }
     } else if is_uniform {
         let color = distinct_colors[0];
-        TabGroupColorMode::Uniform(vivid_tab_color(color).into())
+        TabGroupColorMode::Uniform(color.to_coloru().into())
     } else {
         let theme_map = per_pane
             .into_iter()
             .map(|(id, c)| {
-                let fill = c.map(|c| vivid_tab_color(c).into());
+                let fill = c.map(|c| c.to_coloru().into());
                 (id, fill)
             })
             .collect();
@@ -6288,6 +6332,15 @@ pub(super) fn render_settings_popup(
         show_details_on_hover,
         state.show_details_on_hover_mouse_state.clone(),
         WorkspaceAction::ToggleVerticalTabsShowDetailsOnHover,
+        None,
+        appearance,
+        theme,
+    ));
+    popup_col.add_child(render_show_toggle_option(
+        "Em operação no topo",
+        *TabSettings::as_ref(app).vertical_tabs_active_on_top.value(),
+        state.active_on_top_mouse_state.clone(),
+        WorkspaceAction::ToggleVerticalTabsActiveOnTop,
         None,
         appearance,
         theme,
@@ -7619,7 +7672,10 @@ fn render_working_subtitle(elapsed: Duration, appearance: &Appearance) -> Box<dy
         .with_child(
             ConstrainedBox::new(
                 Text::new_inline(signals_ui::working_star_frame(), font_family, 11.)
-                    .with_color(signals_ui::WORKING_STAR_COLOR)
+                    .with_color(signals_ui::readable_icon(
+                        signals_ui::WORKING_STAR_COLOR,
+                        appearance,
+                    ))
                     .finish(),
             )
             .with_width(10.)
@@ -7630,7 +7686,10 @@ fn render_working_subtitle(elapsed: Duration, appearance: &Appearance) -> Box<dy
                 1.,
                 Text::new_inline(signals_ui::working_label(elapsed), font_family, 10.)
                     .with_clip(ClipConfig::ellipsis())
-                    .with_color(signals_ui::WORKING_TEXT_COLOR)
+                    .with_color(signals_ui::readable_text(
+                        signals_ui::WORKING_TEXT_COLOR,
+                        appearance,
+                    ))
                     .finish(),
             )
             .finish(),

@@ -9,7 +9,10 @@ use chrono::{DateTime, Local};
 use instant::Instant;
 use pathfinder_color::ColorU;
 use pathfinder_geometry::vector::vec2f;
-use warp_core::ui::color::coloru_with_opacity;
+use warp_core::ui::color::contrast::{
+    MinimumAllowedContrast, foreground_color_with_minimum_contrast,
+};
+use warp_core::ui::color::{Rgb, coloru_with_opacity};
 use warp_core::ui::theme::Fill as ThemeFill;
 use warpui::elements::{
     Border, ChildAnchor, ConstrainedBox, Container, CornerRadius, CrossAxisAlignment, Element,
@@ -48,8 +51,7 @@ pub const WAITING_COLOR: ColorU = ColorU {
     b: 21,
     a: 255,
 };
-/// Gold of the raised hand on a tab whose agent finished its turn and waits for the next step.
-/// Gray enough to sit quietly next to the signal badges.
+/// Gray of the muted speaker, enough to sit quietly next to the signal badges.
 const FINISH_CHIME_BADGE_COLOR: ColorU = ColorU {
     r: 156,
     g: 163,
@@ -213,6 +215,22 @@ thread_local! {
     static TITLE_BAR_RESOURCES_MOUSE_STATE: MouseStateHandle = MouseStateHandle::default();
 }
 
+/// `color` shifted just enough to read as text on the theme's background. The signal colors are
+/// picked for a dark sidebar and wash out on a light theme.
+pub fn readable_text(color: ColorU, appearance: &Appearance) -> ColorU {
+    readable(color, MinimumAllowedContrast::Text, appearance)
+}
+
+/// Like [`readable_text`], for icons and dots, which need less contrast than text.
+pub fn readable_icon(color: ColorU, appearance: &Appearance) -> ColorU {
+    readable(color, MinimumAllowedContrast::NonText, appearance)
+}
+
+fn readable(color: ColorU, contrast: MinimumAllowedContrast, appearance: &Appearance) -> ColorU {
+    let background = appearance.theme().background().into_solid();
+    foreground_color_with_minimum_contrast(color, Rgb::from(background), contrast)
+}
+
 /// Where the pulse of waiting tabs is, from 0 (faint) to 1 (strong).
 pub fn pulse_level() -> f32 {
     let phase = PULSE_EPOCH.elapsed().as_secs_f32() / PULSE_PERIOD.as_secs_f32();
@@ -239,12 +257,12 @@ pub fn tab_border_color(signals: &TabSignals) -> Option<ColorU> {
 }
 
 /// Short badges describing `signals`, drawn at the top right of the tab at `tab_index`, or `None`
-/// when there is nothing to show. `finish_chime` adds a speaker for a tab that chimes when its
-/// agent finishes.
+/// when there is nothing to show. `is_chime_muted` adds a crossed speaker for a tab that stays
+/// silent when its agent finishes.
 pub fn render_tab_badges(
     signals: &TabSignals,
     tab_index: usize,
-    finish_chime: bool,
+    is_chime_muted: bool,
     appearance: &Appearance,
 ) -> Option<Box<dyn Element>> {
     let mut badges: Vec<Box<dyn Element>> = Vec::new();
@@ -269,11 +287,14 @@ pub fn render_tab_badges(
             appearance,
         ));
     }
-    if finish_chime {
+    if is_chime_muted {
         badges.push(
             ConstrainedBox::new(
-                Icon::VolumeOn
-                    .to_warpui_icon(ThemeFill::Solid(FINISH_CHIME_BADGE_COLOR))
+                Icon::VolumeOff
+                    .to_warpui_icon(ThemeFill::Solid(readable_icon(
+                        FINISH_CHIME_BADGE_COLOR,
+                        appearance,
+                    )))
                     .finish(),
             )
             .with_width(12.)
@@ -317,7 +338,7 @@ pub fn render_tab_badges(
             ),
             WaitReason::Finished => render_badge(
                 Some(Icon::Hand),
-                elapsed_label(waited),
+                finished_label(waited),
                 FINISHED_HAND_COLOR,
                 coloru_with_opacity(ColorU::black(), 55),
                 Weight::Semibold,
@@ -397,6 +418,9 @@ pub fn render_title_bar_resources(
         return None;
     }
     let monospace_font_family = appearance.monospace_font_family();
+    let theme = appearance.theme();
+    let main_text = theme.main_text_color(theme.background()).into_solid();
+    let sub_text = theme.sub_text_color(theme.background()).into_solid();
     let mut pills = Flex::row()
         .with_cross_axis_alignment(CrossAxisAlignment::Center)
         .with_spacing(6.);
@@ -404,18 +428,13 @@ pub fn render_title_bar_resources(
         let (holder_name, background, text_color) = match &row.holder {
             None => (
                 "livre".to_owned(),
-                ColorU {
-                    r: 34,
-                    g: 35,
-                    b: 42,
-                    a: 255,
-                },
-                PANEL_SUB_TEXT,
+                coloru_with_opacity(main_text, 8),
+                sub_text,
             ),
             Some(holder) => (
                 holder.name.clone(),
-                coloru_with_opacity(holder.color.unwrap_or(PANEL_SUB_TEXT), 22),
-                lighten(holder.color.unwrap_or(PANEL_TEXT), 70),
+                coloru_with_opacity(holder.color.unwrap_or(sub_text), 22),
+                readable_text(holder.color.unwrap_or(main_text), appearance),
             ),
         };
         let mut pill = Flex::row()
@@ -811,7 +830,7 @@ fn render_legend(appearance: &Appearance) -> Box<dyn Element> {
         (
             ConstrainedBox::new(
                 Container::new(
-                    Icon::VolumeOn
+                    Icon::VolumeOff
                         .to_warpui_icon(ThemeFill::Solid(FINISH_CHIME_BADGE_COLOR))
                         .finish(),
                 )
@@ -821,7 +840,7 @@ fn render_legend(appearance: &Appearance) -> Box<dyn Element> {
             .with_width(40.)
             .with_height(26.)
             .finish(),
-            "Alto-falante: toca um som quando termina",
+            "Alto-falante cortado: não toca som quando termina",
         ),
         (
             ConstrainedBox::new(
@@ -902,10 +921,11 @@ pub fn lighten(color: ColorU, amount: u8) -> ColorU {
 
 fn render_shared_checkout_badge(tab_index: usize, appearance: &Appearance) -> Box<dyn Element> {
     let ui_builder = appearance.ui_builder().clone();
+    let link_color = readable_icon(SHARED_CHECKOUT_COLOR, appearance);
     Hoverable::new(shared_checkout_mouse_state(tab_index), move |state| {
         let icon = ConstrainedBox::new(
             Icon::Link
-                .to_warpui_icon(ThemeFill::Solid(SHARED_CHECKOUT_COLOR))
+                .to_warpui_icon(ThemeFill::Solid(link_color))
                 .finish(),
         )
         .with_width(14.)
@@ -1004,7 +1024,7 @@ pub fn render_server_line(track: &ServerTrack, appearance: &Appearance) -> Box<d
     let text = move |label: String, color: ColorU| {
         Text::new_inline(label, font_family, SERVER_LINE_FONT_SIZE)
             .with_clip(ClipConfig::ellipsis())
-            .with_color(color)
+            .with_color(readable_text(color, appearance))
             .finish()
     };
     let ring = track.blink_progress(now);
@@ -1172,6 +1192,15 @@ pub fn elapsed_label(waited: Duration) -> String {
         format!("{minutes} min")
     } else {
         format!("{}h{:02}", minutes / 60, minutes % 60)
+    }
+}
+
+/// What the raised hand says: "pronto" as the turn ends, then how long ago that was.
+pub fn finished_label(waited: Duration) -> String {
+    if waited.as_secs() < 60 {
+        "pronto".to_owned()
+    } else {
+        elapsed_label(waited)
     }
 }
 

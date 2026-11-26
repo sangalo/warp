@@ -14,8 +14,8 @@ pub(crate) mod left_panel;
 pub(crate) mod onboarding;
 pub(crate) mod openwarp_launch_modal;
 pub(crate) mod orchestration_launch_modal;
-pub(crate) mod right_panel;
 mod pacote_pr_band;
+pub(crate) mod right_panel;
 mod session_identity_band;
 mod session_signals_panel;
 mod startup_directory;
@@ -441,13 +441,14 @@ use crate::terminal::view::{
 };
 use crate::terminal::warpify::settings::WarpifySettings;
 use crate::terminal::{self, BlockListSettings, SizeInfo, TerminalModel, TerminalView};
-use crate::themes::theme::{AnsiColorIdentifier, RespectSystemTheme, ThemeKind};
+use crate::themes::theme::{RespectSystemTheme, ThemeKind};
 use crate::themes::theme_chooser::{ThemeChooser, ThemeChooserEvent, ThemeChooserMode};
 use crate::themes::theme_creator_modal::{ThemeCreatorModal, ThemeCreatorModalEvent};
 use crate::themes::theme_deletion_modal::{ThemeDeletionModal, ThemeDeletionModalEvent};
 use crate::tips::{TipsEvent, TipsView};
 use crate::ui_components::avatar::{Avatar, AvatarContent, StatusElementTypes};
 use crate::ui_components::buttons::{combo_inner_button, icon_button_with_color};
+use crate::ui_components::color_dot::TabColor;
 use crate::ui_components::red_notification_dot::RedNotificationDot;
 use crate::ui_components::window_focus_dimming::WindowFocusDimming;
 use crate::ui_components::{blended_colors, icons};
@@ -992,7 +993,7 @@ fn query_for_rewind_prefill(inputs: &[AIAgentInput]) -> Option<String> {
 /// animation continues seamlessly after a handoff.
 pub struct TransferredTab {
     pub pane_group: ViewHandle<PaneGroup>,
-    pub color: Option<AnsiColorIdentifier>,
+    pub color: Option<TabColor>,
     pub custom_title: Option<String>,
     pub left_panel_open: bool,
     pub vertical_tabs_panel_open: bool,
@@ -3895,6 +3896,7 @@ impl Workspace {
             TabSettingsChangedEvent::ShowIndicatorsButton { .. }
             | TabSettingsChangedEvent::NewTabPlacement { .. }
             | TabSettingsChangedEvent::TabCloseButtonPosition { .. }
+            | TabSettingsChangedEvent::SessionBandIntensity { .. }
             | TabSettingsChangedEvent::PreserveActiveTabColor { .. } => {
                 self.sync_window_button_visibility(ctx);
                 ctx.notify();
@@ -3964,6 +3966,8 @@ impl Workspace {
             }
             | TabSettingsChangedEvent::VerticalTabsShowPrLink { .. }
             | TabSettingsChangedEvent::VerticalTabsShowDiffStats { .. }
+            | TabSettingsChangedEvent::VerticalTabsActiveOnTop { .. }
+            | TabSettingsChangedEvent::VerticalTabsActiveOnTopIdleMinutes { .. }
             | TabSettingsChangedEvent::HideTitleBarSearchBarInVerticalTabs { .. } => {
                 ctx.notify();
             }
@@ -4086,6 +4090,7 @@ impl Workspace {
                         self.tabs[tab_index].default_directory_color =
                             saved_tab.default_directory_color;
                         self.tabs[tab_index].selected_color = saved_tab.selected_color;
+                        self.tabs[tab_index].group_shade = saved_tab.group_shade;
                         // Only restore pinned state when the Pinned Tabs
                         // feature is enabled.
                         if FeatureFlag::PinnedTabs.is_enabled() {
@@ -5356,7 +5361,7 @@ impl Workspace {
     }
 
     /// Get the tab color for a given tab index.
-    pub fn get_tab_color(&self, index: usize) -> Option<AnsiColorIdentifier> {
+    pub fn get_tab_color(&self, index: usize) -> Option<TabColor> {
         self.tabs.get(index).and_then(|tab| tab.color())
     }
 
@@ -5720,12 +5725,7 @@ impl Workspace {
         ctx.notify();
     }
 
-    pub fn toggle_tab_color(
-        &mut self,
-        index: usize,
-        color: AnsiColorIdentifier,
-        ctx: &mut ViewContext<Self>,
-    ) {
+    pub fn toggle_tab_color(&mut self, index: usize, color: TabColor, ctx: &mut ViewContext<Self>) {
         if self.tabs.get(index).is_none() {
             log::warn!(
                 "Not toggling tab color: index was {index} but len is {}",
@@ -5771,7 +5771,7 @@ impl Workspace {
     fn toggle_tab_group_color(
         &mut self,
         group_id: TabGroupId,
-        color: AnsiColorIdentifier,
+        color: TabColor,
         ctx: &mut ViewContext<Self>,
     ) {
         let current = self
@@ -11898,6 +11898,11 @@ impl Workspace {
                 let right_panel =
                     self.compute_right_panel_snapshot(pane_group_view, right_panel_width, app);
                 TabSnapshot {
+                    group_shade: self
+                        .tabs
+                        .get(tab_index)
+                        .map(|tab| tab.group_shade)
+                        .unwrap_or_default(),
                     root,
                     custom_title: pane_group.custom_title(app),
                     default_directory_color: self
@@ -20055,10 +20060,7 @@ impl Workspace {
         let theme = appearance.theme();
         let is_collapsed = group.collapsed;
 
-        let group_color: Option<ColorU> = group
-            .color
-            .resolve(None)
-            .map(|c| c.to_ansi_color(&theme.terminal_colors().normal).into());
+        let group_color: Option<ColorU> = group.color.resolve(None).map(TabColor::to_coloru);
 
         let mouse_states = self
             .horizontal_tab_group_mouse_states
@@ -24687,6 +24689,12 @@ impl TypedActionView for Workspace {
             SetA11yVerbosityLevel(verbosity) => self.set_a11y_verbosity(*verbosity, ctx),
             ToggleNotifications => self.toggle_notifications(ctx),
             ToggleTabColor { color, tab_index } => self.toggle_tab_color(*tab_index, *color, ctx),
+            SetTabGroupShade { shade, tab_index } => {
+                if let Some(tab) = self.tabs.get_mut(*tab_index) {
+                    tab.group_shade = *shade;
+                    ctx.notify();
+                }
+            }
             ToggleTabGroupColor { color, group_id } => {
                 self.toggle_tab_group_color(*group_id, *color, ctx)
             }
@@ -25146,6 +25154,15 @@ impl TypedActionView for Workspace {
                     ),
                     ctx
                 );
+                ctx.notify();
+            }
+            ToggleVerticalTabsActiveOnTop => {
+                TabSettings::handle(ctx).update(ctx, |settings, ctx| {
+                    let new_value = !*settings.vertical_tabs_active_on_top.value();
+                    let _ = settings
+                        .vertical_tabs_active_on_top
+                        .set_value(new_value, ctx);
+                });
                 ctx.notify();
             }
             ToggleAgentManagementView => {

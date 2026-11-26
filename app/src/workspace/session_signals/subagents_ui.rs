@@ -19,7 +19,10 @@ use warpui::fonts::{Properties, Weight};
 use warpui::platform::Cursor;
 
 use super::subagents::{Subagent, SubagentState};
-use super::ui::{WORKING_STAR_COLOR, WORKING_TEXT_COLOR, clock_label, elapsed_label};
+use super::ui::{
+    WORKING_STAR_COLOR, WORKING_TEXT_COLOR, clock_label, elapsed_label, readable_icon,
+    readable_text,
+};
 use crate::appearance::Appearance;
 use crate::ui_components::icons::Icon;
 
@@ -181,6 +184,7 @@ pub fn render_counter(
     appearance: &Appearance,
 ) -> Box<dyn Element> {
     let elapsed = DOT_ANCHOR.elapsed();
+    let dot_color = readable_icon(WORKING_STAR_COLOR, appearance);
     let mut row = Flex::row()
         .with_cross_axis_alignment(CrossAxisAlignment::Center)
         .with_spacing(3.);
@@ -189,7 +193,7 @@ pub fn render_counter(
         row.add_child(render_circle(
             ColorU {
                 a: alpha,
-                ..WORKING_STAR_COLOR
+                ..dot_color
             },
             COUNTER_DOT_SIZE,
         ));
@@ -197,7 +201,7 @@ pub fn render_counter(
     row.add_child(
         Container::new(
             Text::new_inline(running.to_string(), appearance.ui_font_family(), 10.)
-                .with_color(WORKING_TEXT_COLOR)
+                .with_color(readable_text(WORKING_TEXT_COLOR, appearance))
                 .with_style(Properties::default().weight(Weight::Semibold))
                 .finish(),
         )

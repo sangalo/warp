@@ -3,7 +3,7 @@ use std::path::Path;
 
 use super::{REPO_COLORS, repo_color, resolve};
 use crate::tab::SelectedTabColor;
-use crate::themes::theme::AnsiColorIdentifier;
+use crate::ui_components::color_dot::TabColor;
 use crate::workspace::tab_group::{TabGroup, TabGroupId};
 
 fn groups_with(color: SelectedTabColor) -> (TabGroupId, HashMap<TabGroupId, TabGroup>) {
@@ -17,15 +17,12 @@ fn groups_with(color: SelectedTabColor) -> (TabGroupId, HashMap<TabGroupId, TabG
 
 #[test]
 fn tab_in_colored_group_takes_group_color_over_its_own() {
-    let (id, groups) = groups_with(SelectedTabColor::Color(AnsiColorIdentifier::Magenta));
+    let (id, groups) = groups_with(SelectedTabColor::Color(TabColor::Magenta));
     assert_eq!(
-        resolve(Some(id), Some(AnsiColorIdentifier::Green), &groups),
-        Some(AnsiColorIdentifier::Magenta)
+        resolve(Some(id), Some(TabColor::Green), &groups),
+        Some(TabColor::Magenta)
     );
-    assert_eq!(
-        resolve(Some(id), None, &groups),
-        Some(AnsiColorIdentifier::Magenta)
-    );
+    assert_eq!(resolve(Some(id), None, &groups), Some(TabColor::Magenta));
 }
 
 #[test]
@@ -33,8 +30,8 @@ fn tab_in_uncolored_group_keeps_its_own_color() {
     for color in [SelectedTabColor::Unset, SelectedTabColor::Cleared] {
         let (id, groups) = groups_with(color);
         assert_eq!(
-            resolve(Some(id), Some(AnsiColorIdentifier::Green), &groups),
-            Some(AnsiColorIdentifier::Green)
+            resolve(Some(id), Some(TabColor::Green), &groups),
+            Some(TabColor::Green)
         );
         assert_eq!(resolve(Some(id), None, &groups), None);
     }
@@ -42,10 +39,10 @@ fn tab_in_uncolored_group_keeps_its_own_color() {
 
 #[test]
 fn tab_outside_any_group_keeps_its_own_color() {
-    let (_, groups) = groups_with(SelectedTabColor::Color(AnsiColorIdentifier::Magenta));
+    let (_, groups) = groups_with(SelectedTabColor::Color(TabColor::Magenta));
     assert_eq!(
-        resolve(None, Some(AnsiColorIdentifier::Green), &groups),
-        Some(AnsiColorIdentifier::Green)
+        resolve(None, Some(TabColor::Green), &groups),
+        Some(TabColor::Green)
     );
     assert_eq!(resolve(None, None, &groups), None);
 }
@@ -55,10 +52,10 @@ fn tab_pointing_at_a_removed_group_keeps_its_own_color() {
     assert_eq!(
         resolve(
             Some(TabGroupId::new()),
-            Some(AnsiColorIdentifier::Green),
+            Some(TabColor::Green),
             &HashMap::new()
         ),
-        Some(AnsiColorIdentifier::Green)
+        Some(TabColor::Green)
     );
 }
 

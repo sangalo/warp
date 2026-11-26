@@ -42,8 +42,8 @@ use crate::tab::{NewSessionMenuItem, SelectedTabColor};
 use crate::tab_configs::TabConfig;
 use crate::terminal::available_shells::AvailableShell;
 use crate::terminal::view::inline_banner::ZeroStatePromptSuggestionType;
-use crate::themes::theme::AnsiColorIdentifier;
 use crate::themes::theme_chooser::ThemeChooserMode;
+use crate::ui_components::color_dot::{TabColor, TabShade};
 use crate::workflows::{WorkflowSelectionSource, WorkflowSource, WorkflowType};
 use crate::workspace::PaneViewLocator;
 use crate::workspace::tab_group::TabGroupId;
@@ -343,13 +343,18 @@ pub enum WorkspaceAction {
     SetA11yVerbosityLevel(AccessibilityVerbosity),
     ToggleNotifications,
     ToggleTabColor {
-        color: AnsiColorIdentifier,
+        color: TabColor,
+        tab_index: usize,
+    },
+    /// Draws the tab at this index in `shade` of its group's color.
+    SetTabGroupShade {
+        shade: TabShade,
         tab_index: usize,
     },
     /// Toggles the color for a tab group. Clears the color if it was already
     /// set to `color`; otherwise applies `color` as the uniform group color.
     ToggleTabGroupColor {
-        color: AnsiColorIdentifier,
+        color: TabColor,
         group_id: TabGroupId,
     },
     OpenLaunchConfigSaveModal,
@@ -417,6 +422,7 @@ pub enum WorkspaceAction {
     ToggleVerticalTabsShowPrLink,
     ToggleVerticalTabsShowDiffStats,
     ToggleVerticalTabsShowDetailsOnHover,
+    ToggleVerticalTabsActiveOnTop,
     /// Closes the focused panel. This happens as an explicit action from the user.
     ClosePanel,
     CopyTextToClipboard(String),
@@ -999,6 +1005,7 @@ impl WorkspaceAction {
             | PinActiveTabGroup
             | UnpinActiveTabGroup
             | ToggleTabColor { .. }
+            | SetTabGroupShade { .. }
             | ToggleTabGroupColor { .. }
             | AddDefaultTab
             | AddTerminalTab { .. }
@@ -1116,6 +1123,7 @@ impl WorkspaceAction {
             | ToggleVerticalTabsShowPrLink
             | ToggleVerticalTabsShowDiffStats
             | ToggleVerticalTabsShowDetailsOnHover
+            | ToggleVerticalTabsActiveOnTop
             | ToggleWelcomeTips
             | CopyTextToClipboard(_)
             | CopyCurrentPath

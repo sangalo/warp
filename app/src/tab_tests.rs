@@ -7,8 +7,7 @@ use super::{
     TAB_ACTIVATE_LAST_BINDING_NAME, TabShortcutModifierState, next_tab_color,
     tab_activate_binding_name, tab_group_menu_entry_flags,
 };
-use crate::themes::theme::AnsiColorIdentifier;
-use crate::ui_components::color_dot::TAB_COLOR_OPTIONS;
+use crate::ui_components::color_dot::{TAB_COLOR_OPTIONS, TabColor};
 use crate::workspace::tab_group::{TabGroup, TabGroupId};
 
 /// Build a `tab_groups` map containing exactly the given group ids.
@@ -182,7 +181,7 @@ fn next_tab_color_follows_the_canonical_palette_and_clears_after_the_last_color(
         SelectedTabColor::Color(TAB_COLOR_OPTIONS[0])
     );
     assert_eq!(
-        next_tab_color(Some(AnsiColorIdentifier::White)),
+        next_tab_color(Some(TabColor::White)),
         SelectedTabColor::Color(TAB_COLOR_OPTIONS[0])
     );
 }

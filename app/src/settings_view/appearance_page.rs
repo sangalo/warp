@@ -80,7 +80,7 @@ use crate::terminal::{
 };
 use crate::themes::theme::{self, RespectSystemTheme, SelectedSystemThemes, ThemeKind, WarpTheme};
 use crate::themes::theme_chooser::ThemeChooserMode;
-use crate::ui_components::color_dot::{TAB_COLOR_OPTIONS, render_color_dot, vivid_tab_color};
+use crate::ui_components::color_dot::{TAB_COLOR_OPTIONS, render_color_dot};
 use crate::ui_components::icons::Icon;
 use crate::user_config::WarpConfig;
 use crate::util::bindings;
@@ -94,9 +94,9 @@ use crate::workspace::WorkspaceAction;
 use crate::workspace::header_toolbar_editor::HeaderToolbarInlineEditor;
 use crate::workspace::tab_settings::{
     DirectoryTabColor, HideTitleBarSearchBarInVerticalTabs, PreserveActiveTabColor,
-    ShowCodeReviewButton, ShowIndicatorsButton, ShowVerticalTabPanelInRestoredWindows,
-    TabCloseButtonPosition, TabSettings, TabSettingsChangedEvent,
-    UseLatestUserPromptAsConversationTitleInTabNames, UseVerticalTabs,
+    SessionBandIntensity, ShowCodeReviewButton, ShowIndicatorsButton,
+    ShowVerticalTabPanelInRestoredWindows, TabCloseButtonPosition, TabSettings,
+    TabSettingsChangedEvent, UseLatestUserPromptAsConversationTitleInTabNames, UseVerticalTabs,
     WorkspaceDecorationVisibility, canonical_directory_key,
 };
 use crate::{send_telemetry_from_ctx, themes};
@@ -544,6 +544,7 @@ pub enum AppearancePageAction {
     ToggleAltScreenPadding,
     UpdateAltScreenPaddingMode(AltScreenPaddingMode),
     SetTabCloseButtonPosition(TabCloseButtonPosition),
+    SetSessionBandIntensity(SessionBandIntensity),
     SetZoomLevel(u16),
     ResetZoomLevel,
     SetDefaultDirectoryTabColor {
@@ -579,6 +580,7 @@ pub struct AppearanceSettingsPageView {
     app_icon_dropdown: ViewHandle<Dropdown<AppearancePageAction>>,
     workspace_decorations_dropdown: ViewHandle<Dropdown<AppearancePageAction>>,
     tab_close_button_position_dropdown: ViewHandle<Dropdown<AppearancePageAction>>,
+    session_band_intensity_dropdown: ViewHandle<Dropdown<AppearancePageAction>>,
     zoom_level_dropdown: ViewHandle<Dropdown<AppearancePageAction>>,
     zoom_reset_button_mouse_state: MouseStateHandle,
     available_families: HashMap<String, (Option<FamilyId>, FontType)>,
@@ -774,6 +776,16 @@ impl TypedActionView for AppearanceSettingsPageView {
             }
             SetTabCloseButtonPosition(position) => {
                 self.update_tab_close_button_position(*position, ctx);
+            }
+            SetSessionBandIntensity(intensity) => {
+                TabSettings::handle(ctx).update(ctx, |tab_settings, ctx| {
+                    report_if_error!(
+                        tab_settings
+                            .session_band_intensity
+                            .set_value(*intensity, ctx)
+                    );
+                });
+                ctx.notify();
             }
             SetZoomLevel(zoom_level) => {
                 WindowSettings::handle(ctx).update(ctx, |window_settings, ctx| {
@@ -1357,6 +1369,7 @@ impl AppearanceSettingsPageView {
                 ctx,
             ),
             tab_close_button_position_dropdown: Self::build_tab_close_button_position_dropdown(ctx),
+            session_band_intensity_dropdown: Self::build_session_band_intensity_dropdown(ctx),
             zoom_level_dropdown: Self::build_zoom_level_dropdown(ctx),
             zoom_reset_button_mouse_state: MouseStateHandle::default(),
             available_families: Default::default(),
@@ -1540,6 +1553,7 @@ impl AppearanceSettingsPageView {
             tab_settings_widgets.push(Box::new(TabCloseButtonPositionWidget::default()));
         }
         tab_settings_widgets.push(Box::new(PreserveActiveTabColorWidget::default()));
+        tab_settings_widgets.push(Box::new(SessionBandIntensityWidget::default()));
 
         if FeatureFlag::VerticalTabs.is_enabled() {
             tab_settings_widgets.push(Box::new(VerticalTabsWidget::default()));
@@ -1734,6 +1748,14 @@ impl AppearanceSettingsPageView {
             WorkspaceDecorationVisibility::AlwaysShow => "Always",
             WorkspaceDecorationVisibility::HideFullscreen => "When windowed",
             WorkspaceDecorationVisibility::OnHover => "Only on hover",
+        }
+    }
+
+    fn session_band_intensity_dropdown_item_label(value: SessionBandIntensity) -> &'static str {
+        match value {
+            SessionBandIntensity::Soft => "Suave",
+            SessionBandIntensity::Medium => "Média",
+            SessionBandIntensity::Solid => "Sólida",
         }
     }
 
@@ -2656,6 +2678,38 @@ impl AppearanceSettingsPageView {
             }).collect(), ctx);
             dropdown.set_selected_by_index(selected_index, ctx);
 
+            dropdown
+        })
+    }
+
+    fn build_session_band_intensity_dropdown(
+        ctx: &mut ViewContext<Self>,
+    ) -> ViewHandle<Dropdown<AppearancePageAction>> {
+        ctx.add_typed_action_view(|ctx| {
+            let mut dropdown = Dropdown::new(ctx);
+            let values = [
+                SessionBandIntensity::Soft,
+                SessionBandIntensity::Medium,
+                SessionBandIntensity::Solid,
+            ];
+            let current_value = TabSettings::as_ref(ctx).session_band_intensity;
+            let selected_index = values
+                .iter()
+                .position(|value| *value == current_value)
+                .unwrap_or_default();
+            dropdown.set_items(
+                values
+                    .into_iter()
+                    .map(|value| {
+                        DropdownItem::new(
+                            Self::session_band_intensity_dropdown_item_label(value),
+                            AppearancePageAction::SetSessionBandIntensity(value),
+                        )
+                    })
+                    .collect(),
+                ctx,
+            );
+            dropdown.set_selected_by_index(selected_index, ctx);
             dropdown
         })
     }
@@ -4818,6 +4872,39 @@ impl SettingsWidget for BlinkingCursorWidget {
 }
 
 #[derive(Default)]
+struct SessionBandIntensityWidget {}
+
+impl SettingsWidget for SessionBandIntensityWidget {
+    type View = AppearanceSettingsPageView;
+
+    fn search_terms(&self) -> &str {
+        "tab group session band color intensity faixa sessão cor intensidade suave média sólida"
+    }
+
+    fn render(
+        &self,
+        view: &Self::View,
+        appearance: &Appearance,
+        app: &AppContext,
+    ) -> Box<dyn Element> {
+        render_dropdown_item(
+            appearance,
+            "Intensidade da faixa da sessão",
+            None,
+            None,
+            LocalOnlyIconState::for_setting(
+                SessionBandIntensity::storage_key(),
+                SessionBandIntensity::sync_to_cloud(),
+                &mut view.local_only_icon_tooltip_states.borrow_mut(),
+                app,
+            ),
+            None,
+            &view.session_band_intensity_dropdown,
+        )
+    }
+}
+
+#[derive(Default)]
 struct TabCloseButtonPositionWidget {}
 
 impl SettingsWidget for TabCloseButtonPositionWidget {
@@ -5371,12 +5458,12 @@ impl SettingsWidget for DirectoryTabColorsWidget {
                 };
                 let dot_color = match ansi_id {
                     None => pathfinder_color::ColorU::transparent_black(),
-                    Some(id) => vivid_tab_color(id),
+                    Some(id) => id.to_coloru(),
                 };
                 let is_selected = current_color == tab_color;
                 let tooltip_text = match ansi_id {
                     None => "Default (no color)".to_string(),
-                    Some(id) => id.to_string(),
+                    Some(id) => id.label().to_owned(),
                 };
                 let dir_path_clone = PathBuf::from(&dir_path);
 

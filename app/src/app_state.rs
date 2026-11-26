@@ -20,7 +20,7 @@ use crate::settings_view::environments_page::EnvironmentsPage;
 use crate::tab::SelectedTabColor;
 use crate::terminal::ShellLaunchData;
 use crate::terminal::cli_agent_sessions::resume_on_restart::CLIAgentResume;
-use crate::themes::theme::AnsiColorIdentifier;
+use crate::ui_components::color_dot::{TabColor, TabShade};
 use crate::workspace::WorkspaceRegistry;
 use crate::workspace::tab_group::TabGroupId;
 use crate::workspace::view::left_panel::ToolPanelView;
@@ -77,8 +77,10 @@ pub struct TabGroupSnapshot {
 pub struct TabSnapshot {
     pub custom_title: Option<String>,
     pub root: PaneNodeSnapshot,
-    pub default_directory_color: Option<AnsiColorIdentifier>,
+    pub default_directory_color: Option<TabColor>,
     pub selected_color: SelectedTabColor,
+    /// The shade of its group's color the tab is drawn in.
+    pub group_shade: TabShade,
     pub left_panel: Option<LeftPanelSnapshot>,
     pub right_panel: Option<RightPanelSnapshot>,
     /// Tab group this tab belongs to, if any.
@@ -88,7 +90,7 @@ pub struct TabSnapshot {
 }
 
 impl TabSnapshot {
-    pub(crate) fn color(&self) -> Option<AnsiColorIdentifier> {
+    pub(crate) fn color(&self) -> Option<TabColor> {
         self.selected_color.resolve(self.default_directory_color)
     }
 }

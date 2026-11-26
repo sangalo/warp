@@ -17,7 +17,6 @@ use warp_cli::agent::Harness;
 use warp_core::features::FeatureFlag;
 use warp_core::send_telemetry_from_ctx;
 use warp_core::ui::appearance::Appearance;
-use warp_core::ui::theme::AnsiColorIdentifier;
 use warp_errors::report_error;
 #[cfg(feature = "local_fs")]
 use warp_util::path::{CleanPathResult, LineAndColumnArg};
@@ -67,6 +66,7 @@ use crate::terminal::input::{
 use crate::terminal::model::session::Session;
 use crate::terminal::view::TerminalAction;
 use crate::ui_components::color_dot;
+use crate::ui_components::color_dot::TabColor;
 use crate::view_components::DismissibleToast;
 use crate::workflows::command_parser::compute_workflow_display_data;
 use crate::workflows::{WorkflowSelectionSource, WorkflowSource, WorkflowType};
@@ -638,7 +638,7 @@ impl Input {
                     SelectedTabColor::Cleared
                 } else {
                     let parsed = arg
-                        .parse::<AnsiColorIdentifier>()
+                        .parse::<TabColor>()
                         .ok()
                         .filter(|c| color_dot::TAB_COLOR_OPTIONS.contains(c));
                     match parsed {

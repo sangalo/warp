@@ -1,8 +1,9 @@
 use pathfinder_color::ColorU;
 use pathfinder_geometry::vector::vec2f;
+use serde::{Deserialize, Serialize};
 use ui_components::tooltip::{Params as TooltipParams, Tooltip as TooltipComponent};
 use ui_components::{Component as _, Options as ComponentOptions};
-use warp_core::ui::theme::{AnsiColorIdentifier, Fill as ThemeFill};
+use warp_core::ui::theme::Fill as ThemeFill;
 use warpui::elements::{
     Border, ChildAnchor, ConstrainedBox, Container, CornerRadius, Element, Hoverable,
     MouseStateHandle, OffsetPositioning, ParentAnchor, ParentElement, ParentOffsetBounds, Radius,
@@ -15,37 +16,170 @@ use crate::ui_components::icons::Icon;
 
 const COLOR_DOT_SIZE: f32 = 16.;
 
-pub(crate) const TAB_COLOR_OPTIONS: [AnsiColorIdentifier; 6] = [
-    AnsiColorIdentifier::Red,
-    AnsiColorIdentifier::Green,
-    AnsiColorIdentifier::Yellow,
-    AnsiColorIdentifier::Blue,
-    AnsiColorIdentifier::Magenta,
-    AnsiColorIdentifier::Cyan,
+/// Colors a tab or tab group can be given, in picker order.
+pub(crate) const TAB_COLOR_OPTIONS: [TabColor; 15] = [
+    TabColor::Red,
+    TabColor::Orange,
+    TabColor::Yellow,
+    TabColor::Lime,
+    TabColor::Green,
+    TabColor::Mint,
+    TabColor::Cyan,
+    TabColor::Sky,
+    TabColor::Blue,
+    TabColor::Indigo,
+    TabColor::Purple,
+    TabColor::Magenta,
+    TabColor::Pink,
+    TabColor::Brown,
+    TabColor::Gray,
 ];
 
-/// Tab chrome colors, deliberately *not* routed through the theme's ANSI palette.
+/// A tab chrome color, deliberately *not* routed through the theme's ANSI palette.
 ///
-/// A tab color identifies a tab at a glance across a long sidebar, which is a different
-/// job from coloring terminal output: terminal ANSI colors are tuned to sit quietly
-/// behind text, and many themes render them desaturated enough that a tinted row is
-/// nearly indistinguishable from an untinted one. These are fixed, saturated hues chosen
-/// to stay separable from each other and to read on both light and dark backgrounds. They
-/// are only ever painted at low opacity behind a row, so text contrast is unaffected.
-pub(crate) fn vivid_tab_color(color: AnsiColorIdentifier) -> ColorU {
-    let (r, g, b) = match color {
-        // Pink, so a red tab is not mistaken for the red that marks a file conflict.
-        AnsiColorIdentifier::Red => (236, 72, 153),
-        AnsiColorIdentifier::Green => (34, 197, 94),
-        AnsiColorIdentifier::Yellow => (234, 179, 8),
-        AnsiColorIdentifier::Blue => (59, 130, 246),
-        AnsiColorIdentifier::Magenta => (139, 92, 246),
-        AnsiColorIdentifier::Cyan => (20, 184, 166),
-        // Not offered in the picker, but directory-derived colors can produce them.
-        AnsiColorIdentifier::Black => (138, 143, 152),
-        AnsiColorIdentifier::White => (230, 232, 235),
-    };
-    ColorU { r, g, b, a: 255 }
+/// A tab color identifies a tab at a glance across a long sidebar, which is a different job from
+/// coloring terminal output: terminal ANSI colors are tuned to sit quietly behind text, and many
+/// themes render them desaturated enough that a tinted row is nearly indistinguishable from an
+/// untinted one. Each variant is a fixed hue that looks like its name on both light and dark
+/// backgrounds. The ANSI-named variants serialize exactly as the theme's ANSI color names do, so
+/// colors stored before this type existed still load.
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Hash,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    schemars::JsonSchema,
+    settings_value::SettingsValue,
+    strum_macros::Display,
+    strum_macros::EnumString,
+)]
+#[schemars(description = "A tab color.", rename_all = "snake_case")]
+#[serde(rename_all = "lowercase")]
+#[strum(ascii_case_insensitive)]
+pub enum TabColor {
+    Red,
+    Orange,
+    Yellow,
+    Lime,
+    Green,
+    Mint,
+    Cyan,
+    Sky,
+    Blue,
+    Indigo,
+    Purple,
+    Magenta,
+    Pink,
+    Brown,
+    Gray,
+    /// Not offered in the picker; kept so colors stored from the ANSI palette still load.
+    Black,
+    /// Not offered in the picker; kept so colors stored from the ANSI palette still load.
+    White,
+}
+
+impl TabColor {
+    pub(crate) fn to_coloru(self) -> ColorU {
+        let (r, g, b) = match self {
+            TabColor::Red => (229, 83, 75),
+            TabColor::Orange => (232, 131, 58),
+            TabColor::Yellow => (217, 177, 59),
+            TabColor::Lime => (163, 196, 74),
+            TabColor::Green => (87, 171, 90),
+            TabColor::Mint => (63, 185, 143),
+            TabColor::Cyan => (57, 182, 200),
+            TabColor::Sky => (79, 163, 224),
+            TabColor::Blue => (91, 127, 230),
+            TabColor::Indigo => (122, 111, 224),
+            TabColor::Purple => (163, 113, 247),
+            TabColor::Magenta => (211, 95, 196),
+            TabColor::Pink => (224, 108, 159),
+            TabColor::Brown => (169, 120, 90),
+            TabColor::Gray | TabColor::Black => (139, 148, 158),
+            TabColor::White => (230, 232, 235),
+        };
+        ColorU { r, g, b, a: 255 }
+    }
+
+    /// The name shown in the color picker.
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            TabColor::Red => "Vermelho",
+            TabColor::Orange => "Laranja",
+            TabColor::Yellow => "Amarelo",
+            TabColor::Lime => "Lima",
+            TabColor::Green => "Verde",
+            TabColor::Mint => "Menta",
+            TabColor::Cyan => "Ciano",
+            TabColor::Sky => "Céu",
+            TabColor::Blue => "Azul",
+            TabColor::Indigo => "Índigo",
+            TabColor::Purple => "Roxo",
+            TabColor::Magenta => "Magenta",
+            TabColor::Pink => "Rosa",
+            TabColor::Brown => "Marrom",
+            TabColor::Gray => "Cinza",
+            TabColor::Black => "Preto",
+            TabColor::White => "Branco",
+        }
+    }
+}
+
+/// Shades a tab can take of its group's color, lightest first.
+pub(crate) const TAB_SHADE_OPTIONS: [TabShade; 5] = [
+    TabShade::Lightest,
+    TabShade::Lighter,
+    TabShade::Base,
+    TabShade::Darker,
+    TabShade::Darkest,
+];
+
+/// A lighter or darker step of a group's color, so the tabs of one group can be told apart while
+/// still reading as that group.
+#[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TabShade {
+    Lightest,
+    Lighter,
+    #[default]
+    Base,
+    Darker,
+    Darkest,
+}
+
+impl TabShade {
+    /// `color` in this shade.
+    pub(crate) fn apply(self, color: ColorU) -> ColorU {
+        let (toward, share) = match self {
+            TabShade::Lightest => (255., 0.6),
+            TabShade::Lighter => (255., 0.3),
+            TabShade::Base => return color,
+            TabShade::Darker => (0., 0.3),
+            TabShade::Darkest => (0., 0.55),
+        };
+        let mix = |channel: u8| (f32::from(channel) * (1. - share) + toward * share).round() as u8;
+        ColorU {
+            r: mix(color.r),
+            g: mix(color.g),
+            b: mix(color.b),
+            a: color.a,
+        }
+    }
+
+    /// The name shown in the shade picker.
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            TabShade::Lightest => "Bem mais claro",
+            TabShade::Lighter => "Mais claro",
+            TabShade::Base => "Cor do grupo",
+            TabShade::Darker => "Mais escuro",
+            TabShade::Darkest => "Bem mais escuro",
+        }
+    }
 }
 
 /// Renders a hoverable color dot with selection ring, tooltip, and pointer cursor.
@@ -134,3 +268,7 @@ fn render_dot_element(
         .with_corner_radius(CornerRadius::with_all(Radius::Percentage(50.)))
         .finish()
 }
+
+#[cfg(test)]
+#[path = "color_dot_tests.rs"]
+mod tests;

@@ -1576,30 +1576,23 @@ fn test_set_active_tab_color() {
 
             // Setting a color stores it as the manual selection and resolves to it.
             workspace.handle_action(
-                &WorkspaceAction::SetActiveTabColor(SelectedTabColor::Color(
-                    AnsiColorIdentifier::Magenta,
-                )),
+                &WorkspaceAction::SetActiveTabColor(SelectedTabColor::Color(TabColor::Magenta)),
                 ctx,
             );
             assert_eq!(
                 workspace.tabs[active].selected_color,
-                SelectedTabColor::Color(AnsiColorIdentifier::Magenta),
+                SelectedTabColor::Color(TabColor::Magenta),
             );
-            assert_eq!(
-                workspace.tabs[active].color(),
-                Some(AnsiColorIdentifier::Magenta),
-            );
+            assert_eq!(workspace.tabs[active].color(), Some(TabColor::Magenta),);
 
             // Replacing with a different color overwrites the previous selection.
             workspace.handle_action(
-                &WorkspaceAction::SetActiveTabColor(SelectedTabColor::Color(
-                    AnsiColorIdentifier::Green,
-                )),
+                &WorkspaceAction::SetActiveTabColor(SelectedTabColor::Color(TabColor::Green)),
                 ctx,
             );
             assert_eq!(
                 workspace.tabs[active].selected_color,
-                SelectedTabColor::Color(AnsiColorIdentifier::Green),
+                SelectedTabColor::Color(TabColor::Green),
             );
 
             // `Cleared` explicitly suppresses any color (including a directory default).
@@ -1629,14 +1622,12 @@ fn test_set_active_tab_color() {
             // unaffected.
             workspace.handle_action(&WorkspaceAction::ActivateTab(0), ctx);
             workspace.handle_action(
-                &WorkspaceAction::SetActiveTabColor(SelectedTabColor::Color(
-                    AnsiColorIdentifier::Blue,
-                )),
+                &WorkspaceAction::SetActiveTabColor(SelectedTabColor::Color(TabColor::Blue)),
                 ctx,
             );
             assert_eq!(
                 workspace.tabs[0].selected_color,
-                SelectedTabColor::Color(AnsiColorIdentifier::Blue),
+                SelectedTabColor::Color(TabColor::Blue),
             );
             assert_eq!(
                 workspace.tabs[active].selected_color,
@@ -1657,53 +1648,41 @@ fn test_cycle_active_tab_color_uses_resolved_color_and_only_mutates_the_active_t
             workspace.add_terminal_tab(false, ctx);
             let active = workspace.active_tab_index;
             let inactive = 0;
-            workspace.tabs[inactive].selected_color =
-                SelectedTabColor::Color(AnsiColorIdentifier::Magenta);
+            workspace.tabs[inactive].selected_color = SelectedTabColor::Color(TabColor::Magenta);
             workspace.tabs[inactive].in_multi_selection = true;
             workspace.tabs[active].in_multi_selection = true;
 
             workspace.handle_action(&WorkspaceAction::CycleActiveTabColor, ctx);
             assert_eq!(
                 workspace.tabs[active].selected_color,
-                SelectedTabColor::Color(AnsiColorIdentifier::Red),
+                SelectedTabColor::Color(TabColor::Red),
                 "an uncolored active tab should start at red"
             );
             workspace.handle_action(&WorkspaceAction::CycleActiveTabColor, ctx);
             assert_eq!(
                 workspace.tabs[active].selected_color,
-                SelectedTabColor::Color(AnsiColorIdentifier::Green),
-                "red should advance to green"
+                SelectedTabColor::Color(TabColor::Orange),
+                "red should advance to orange"
             );
             workspace.handle_action(&WorkspaceAction::CycleActiveTabColor, ctx);
             assert_eq!(
                 workspace.tabs[active].selected_color,
-                SelectedTabColor::Color(AnsiColorIdentifier::Yellow),
-                "green should advance to yellow"
+                SelectedTabColor::Color(TabColor::Yellow),
+                "orange should advance to yellow"
             );
+            workspace.tabs[active].selected_color = SelectedTabColor::Color(TabColor::Brown);
+            workspace.tabs[active].default_directory_color = Some(TabColor::Yellow);
             workspace.handle_action(&WorkspaceAction::CycleActiveTabColor, ctx);
             assert_eq!(
                 workspace.tabs[active].selected_color,
-                SelectedTabColor::Color(AnsiColorIdentifier::Blue),
-                "yellow should advance to blue"
-            );
-            workspace.handle_action(&WorkspaceAction::CycleActiveTabColor, ctx);
-            assert_eq!(
-                workspace.tabs[active].selected_color,
-                SelectedTabColor::Color(AnsiColorIdentifier::Magenta),
-                "blue should advance to magenta"
-            );
-            workspace.tabs[active].default_directory_color = Some(AnsiColorIdentifier::Yellow);
-            workspace.handle_action(&WorkspaceAction::CycleActiveTabColor, ctx);
-            assert_eq!(
-                workspace.tabs[active].selected_color,
-                SelectedTabColor::Color(AnsiColorIdentifier::Cyan),
-                "magenta should advance to cyan"
+                SelectedTabColor::Color(TabColor::Gray),
+                "brown should advance to gray"
             );
             workspace.handle_action(&WorkspaceAction::CycleActiveTabColor, ctx);
             assert_eq!(
                 workspace.tabs[active].selected_color,
                 SelectedTabColor::Cleared,
-                "cyan should advance to an explicit clear"
+                "gray should advance to an explicit clear"
             );
             assert_eq!(
                 workspace.tabs[active].color(),
@@ -1713,13 +1692,13 @@ fn test_cycle_active_tab_color_uses_resolved_color_and_only_mutates_the_active_t
             workspace.handle_action(&WorkspaceAction::CycleActiveTabColor, ctx);
             assert_eq!(
                 workspace.tabs[active].selected_color,
-                SelectedTabColor::Color(AnsiColorIdentifier::Red),
+                SelectedTabColor::Color(TabColor::Red),
                 "the invocation after an explicit clear should restart at red"
             );
 
             assert_eq!(
                 workspace.tabs[inactive].selected_color,
-                SelectedTabColor::Color(AnsiColorIdentifier::Magenta),
+                SelectedTabColor::Color(TabColor::Magenta),
                 "the inactive tab should not change"
             );
             assert!(workspace.tabs[inactive].in_multi_selection);
@@ -1729,8 +1708,8 @@ fn test_cycle_active_tab_color_uses_resolved_color_and_only_mutates_the_active_t
             workspace.handle_action(&WorkspaceAction::CycleActiveTabColor, ctx);
             assert_eq!(
                 workspace.tabs[active].selected_color,
-                SelectedTabColor::Color(AnsiColorIdentifier::Blue),
-                "a directory-derived yellow should advance to blue"
+                SelectedTabColor::Color(TabColor::Lime),
+                "a directory-derived yellow should advance to lime"
             );
 
             workspace.active_tab_index = workspace.tabs.len();
@@ -1760,22 +1739,20 @@ fn test_cycle_active_tab_color_mutates_group_color_without_member_overrides() {
 
             let mut group = TabGroup::new();
             let group_id = group.id;
-            group.color = SelectedTabColor::Color(AnsiColorIdentifier::Yellow);
+            group.color = SelectedTabColor::Color(TabColor::Yellow);
             workspace.tab_groups.insert(group_id, group);
             let mut unrelated_group = TabGroup::new();
             let unrelated_group_id = unrelated_group.id;
-            unrelated_group.color = SelectedTabColor::Color(AnsiColorIdentifier::Magenta);
+            unrelated_group.color = SelectedTabColor::Color(TabColor::Magenta);
             workspace
                 .tab_groups
                 .insert(unrelated_group_id, unrelated_group);
             workspace.tabs[active].group_id = Some(group_id);
             workspace.tabs[grouped_sibling].group_id = Some(group_id);
-            workspace.tabs[active].selected_color =
-                SelectedTabColor::Color(AnsiColorIdentifier::Magenta);
+            workspace.tabs[active].selected_color = SelectedTabColor::Color(TabColor::Magenta);
             workspace.tabs[grouped_sibling].selected_color =
-                SelectedTabColor::Color(AnsiColorIdentifier::Green);
-            workspace.tabs[unrelated].selected_color =
-                SelectedTabColor::Color(AnsiColorIdentifier::Red);
+                SelectedTabColor::Color(TabColor::Green);
+            workspace.tabs[unrelated].selected_color = SelectedTabColor::Color(TabColor::Red);
             workspace.tabs[active].in_multi_selection = true;
             workspace.tabs[unrelated].in_multi_selection = true;
 
@@ -1783,39 +1760,39 @@ fn test_cycle_active_tab_color_mutates_group_color_without_member_overrides() {
 
             assert_eq!(
                 workspace.tab_groups[&group_id].color,
-                SelectedTabColor::Color(AnsiColorIdentifier::Blue),
-                "the active tab's group should advance from yellow to blue"
+                SelectedTabColor::Color(TabColor::Lime),
+                "the active tab's group should advance from yellow to lime"
             );
             assert_eq!(
                 workspace.tabs[active].selected_color,
-                SelectedTabColor::Color(AnsiColorIdentifier::Magenta),
+                SelectedTabColor::Color(TabColor::Magenta),
                 "the active member override should remain unchanged"
             );
             assert_eq!(
                 workspace.tabs[grouped_sibling].selected_color,
-                SelectedTabColor::Color(AnsiColorIdentifier::Green),
+                SelectedTabColor::Color(TabColor::Green),
                 "the sibling member override should remain unchanged"
             );
             assert_eq!(
                 workspace.tabs[unrelated].selected_color,
-                SelectedTabColor::Color(AnsiColorIdentifier::Red),
+                SelectedTabColor::Color(TabColor::Red),
                 "an unrelated tab should remain unchanged"
             );
             assert_eq!(
                 workspace.tab_groups[&unrelated_group_id].color,
-                SelectedTabColor::Color(AnsiColorIdentifier::Magenta),
+                SelectedTabColor::Color(TabColor::Magenta),
                 "an unrelated group should remain unchanged"
             );
             assert!(workspace.tabs[active].in_multi_selection);
             assert!(workspace.tabs[unrelated].in_multi_selection);
 
             workspace.tab_groups.get_mut(&group_id).unwrap().color =
-                SelectedTabColor::Color(AnsiColorIdentifier::Cyan);
+                SelectedTabColor::Color(TabColor::Gray);
             workspace.handle_action(&WorkspaceAction::CycleActiveTabColor, ctx);
             assert_eq!(
                 workspace.tab_groups[&group_id].color,
                 SelectedTabColor::Cleared,
-                "cyan should explicitly clear the group color"
+                "gray should explicitly clear the group color"
             );
         });
     });
